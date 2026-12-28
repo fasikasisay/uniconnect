@@ -16,6 +16,7 @@ export default function Navbar() {
       {user && (
         <nav>
           <NavLink to="/">Home</NavLink>
+          <NavLink to="/projects">Projects</NavLink>
           <NavLink to="/profile">Profile</NavLink>
           <NavLink to="/settings">Settings</NavLink>
           {user.role === 'admin' && <NavLink to="/admin/users">Users</NavLink>}

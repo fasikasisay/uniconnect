@@ -6,6 +6,9 @@ import Register from './pages/Register';
 import Profile from './pages/Profile';
 import AccountSettings from './pages/AccountSettings';
 import AdminUsers from './pages/AdminUsers';
+import Projects from './pages/Projects';
+import CreateProject from './pages/CreateProject';
+import ProjectDetails from './pages/ProjectDetails';
 import Home, { NotFound, Unauthorized } from './pages/Home';
 
 export default function App() {
@@ -23,6 +26,12 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/settings" element={<AccountSettings />} />
+          <Route path="/projects" element={<Projects />} />
+          <Route path="/projects/:id" element={<ProjectDetails />} />
+        </Route>
+
+        <Route element={<ProtectedRoute roles={['student', 'lecturer']} />}>
+          <Route path="/projects/new" element={<CreateProject />} />
         </Route>
 
         {/* Role-restricted. Example for lecturers: <ProtectedRoute roles={['lecturer', 'admin']} /> */}
