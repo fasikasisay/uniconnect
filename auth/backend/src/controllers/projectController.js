@@ -5,6 +5,7 @@ const {
   PROJECT_SELECT,
   serializeProject,
   findProjectById,
+  requireProject,
   listProjectMembers,
   assertActiveLecturer,
 } = require('../utils/project');
@@ -136,12 +137,6 @@ const listProjects = async (req, res) => {
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     maxTeamSize: config.maxTeamSize,
   });
-};
-
-const requireProject = async (id, db = pool) => {
-  const project = await findProjectById(id, db);
-  if (!project) throw new AppError(404, 'Project not found');
-  return project;
 };
 
 const getProject = async (req, res) => {

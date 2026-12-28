@@ -73,6 +73,12 @@ const findProjectById = async (id, db = pool) => {
   return rows[0] ? serializeProject(rows[0]) : null;
 };
 
+const requireProject = async (id, db = pool) => {
+  const project = await findProjectById(id, db);
+  if (!project) throw new AppError(404, 'Project not found');
+  return project;
+};
+
 const listProjectMembers = async (projectId, db = pool) => {
   const [rows] = await db.query(
     `SELECT pm.id, pm.project_id, pm.user_id, pm.joined_at,
@@ -116,6 +122,7 @@ module.exports = {
   serializeProject,
   serializeTeam,
   findProjectById,
+  requireProject,
   listProjectMembers,
   assertActiveLecturer,
 };

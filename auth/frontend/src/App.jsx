@@ -9,6 +9,7 @@ import AdminUsers from './pages/AdminUsers';
 import Projects from './pages/Projects';
 import CreateProject from './pages/CreateProject';
 import ProjectDetails from './pages/ProjectDetails';
+import TeamManagement from './pages/TeamManagement';
 import Home, { NotFound, Unauthorized } from './pages/Home';
 
 export default function App() {
@@ -28,6 +29,7 @@ export default function App() {
           <Route path="/settings" element={<AccountSettings />} />
           <Route path="/projects" element={<Projects />} />
           <Route path="/projects/:id" element={<ProjectDetails />} />
+          <Route path="/projects/:id/team" element={<TeamManagement />} />
         </Route>
 
         <Route element={<ProtectedRoute roles={['student', 'lecturer']} />}>

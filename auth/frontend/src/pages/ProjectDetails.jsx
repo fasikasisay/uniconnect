@@ -195,9 +195,14 @@ export default function ProjectDetails() {
         <strong>Description:</strong> {project.description || <span className="muted">No description yet.</span>}
       </p>
 
-      <h2>
-        Team members ({data.members.length} / {data.maxTeamSize})
-      </h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.25rem' }}>
+        <h2 style={{ margin: 0 }}>
+          Team members ({data.members.length} / {data.maxTeamSize})
+        </h2>
+        <Link to={`/projects/${project.id}/team`}>
+          {isCreator && !isLocked ? 'Manage team' : 'View team'}
+        </Link>
+      </div>
       {data.members.length === 0 ? (
         <p className="muted">No members in this team yet.</p>
       ) : (

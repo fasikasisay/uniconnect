@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const ctrl = require('../controllers/projectController');
+const teamCtrl = require('../controllers/teamController');
 const { authenticate, authorize } = require('../middleware/authMiddleware');
 const { validate } = require('../validators');
 const v = require('../validators/projectValidators');
@@ -20,5 +21,11 @@ router.patch('/:id/supervisor', v.setSupervisorRules, validate, ctrl.setSupervis
 router.post('/:id/resubmit', v.projectIdParam, validate, ctrl.resubmitProject);
 router.post('/:id/review', v.reviewProjectRules, validate, ctrl.reviewProject);
 router.delete('/:id', v.projectIdParam, validate, ctrl.deleteProject);
+
+// Step 3: team view, rename team, remove member, leave team
+router.get('/:id/team', v.projectIdParam, validate, teamCtrl.getTeam);
+router.put('/:id/team', v.renameTeamRules, validate, teamCtrl.renameTeam);
+router.delete('/:id/members/:userId', v.memberIdParam, validate, teamCtrl.removeMember);
+router.post('/:id/leave', v.projectIdParam, validate, teamCtrl.leaveTeam);
 
 module.exports = router;

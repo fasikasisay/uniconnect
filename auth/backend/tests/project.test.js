@@ -42,6 +42,7 @@ test.before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   state.student1 = await createUser('student1', 'student');
   state.student2 = await createUser('student2', 'student');
+  state.student3 = await createUser('student3', 'student');
   state.lecturer1 = await createUser('lecturer1', 'lecturer');
   state.lecturer2 = await createUser('lecturer2', 'lecturer');
   state.admin = await createUser('admin', 'admin');
@@ -380,4 +381,79 @@ test('soft delete: creator only, allowed even when approved, hides row instead o
   // Hidden from GET by id and list
   assert.equal((await call('GET', `/api/projects/${pid}`, { token: state.student1.token })).status, 404);
   assert.equal((await call('DELETE', `/api/projects/${pid}`, { token: state.student1.token })).status, 404);
+});
+
+// ---------- Step 3: team view, rename team, remove member, leave team ----------
+
+test('team view: creator, member, supervisor, and admin allowed; outsider forbidden', async () => {
+  const pid = state.studentProjectId;
+  // Add student2 and student3 directly for Step 3 tests
+  await pool.query(
+    'INSERT INTO project_members (project_id, user_id) VALUES (?, ?), (?, ?)',
+    [pid, state.student2.id, pid, state.student3.id]
+  );
+
+  const byCreator = await call('GET', `/api/projects/${pid}/team`, { token: state.student1.token });
+  assert.equal(byCreator.status, 200);
+  assert.equal(byCreator.body.data.team.teamName, 'Alpha');
+  assert.equal(byCreator.body.data.memberCount, 3);
+  assert.equal(byCreator.body.data.maxTeamSize, 6);
+
+  assert.equal((await call('GET', `/api/projects/${pid}/team`, { token: state.student2.token })).status, 200);
+  assert.equal((await call('GET', `/api/projects/${pid}/team`, { token: state.admin.token })).status, 200);
+  assert.equal((await call('GET', `/api/projects/${pid}/team`, { token: state.lecturer1.token })).status, 403);
+});
+
+test('rename team: creator only, validated, locked after approval', async () => {
+  const pid = state.studentProjectId;
+
+  assert.equal((await call('PUT', `/api/projects/${pid}/team`, { token: state.student2.token, body: { teamName: 'Bad' } })).status, 403);
+  assert.equal((await call('PUT', `/api/projects/${pid}/team`, { token: state.admin.token, body: { teamName: 'Bad' } })).status, 403);
+  assert.equal((await call('PUT', `/api/projects/${pid}/team`, { token: state.student1.token, body: { teamName: '  ' } })).status, 422);
+
+  const ok = await call('PUT', `/api/projects/${pid}/team`, { token: state.student1.token, body: { teamName: 'Alpha Renamed' } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.data.team.teamName, 'Alpha Renamed');
+});
+
+test('remove member and leave team: rules before approval', async () => {
+  const pid = state.studentProjectId;
+
+  // Non-creator and admin cannot remove members
+  assert.equal((await call('DELETE', `/api/projects/${pid}/members/${state.student2.id}`, { token: state.student3.token })).status, 403);
+  assert.equal((await call('DELETE', `/api/projects/${pid}/members/${state.student2.id}`, { token: state.admin.token })).status, 403);
+
+  // Creator cannot be removed and cannot leave
+  assert.equal((await call('DELETE', `/api/projects/${pid}/members/${state.student1.id}`, { token: state.student1.token })).status, 400);
+  assert.equal((await call('POST', `/api/projects/${pid}/leave`, { token: state.student1.token })).status, 400);
+
+  // Non-member cannot leave
+  assert.equal((await call('POST', `/api/projects/${pid}/leave`, { token: state.lecturer1.token })).status, 403);
+
+  // Creator removes student2
+  const rem = await call('DELETE', `/api/projects/${pid}/members/${state.student2.id}`, { token: state.student1.token });
+  assert.equal(rem.status, 200);
+  assert.equal(rem.body.data.memberCount, 2);
+
+  // Removing missing member -> 404
+  assert.equal((await call('DELETE', `/api/projects/${pid}/members/${state.student2.id}`, { token: state.student1.token })).status, 404);
+
+  // student3 leaves the team
+  const leave = await call('POST', `/api/projects/${pid}/leave`, { token: state.student3.token });
+  assert.equal(leave.status, 200);
+
+  const view = await call('GET', `/api/projects/${pid}/team`, { token: state.student1.token });
+  assert.equal(view.body.data.memberCount, 1);
+});
+
+test('team rename, remove member, and leave team are locked after approval', async () => {
+  const pid = state.studentProjectId;
+  // Add student2 back, assign supervisor, and approve
+  await pool.query('INSERT INTO project_members (project_id, user_id) VALUES (?, ?)', [pid, state.student2.id]);
+  assert.equal((await call('PATCH', `/api/projects/${pid}/supervisor`, { token: state.student1.token, body: { supervisorId: state.lecturer1.id } })).status, 200);
+  assert.equal((await call('POST', `/api/projects/${pid}/review`, { token: state.lecturer1.token, body: { action: 'approve' } })).status, 200);
+
+  assert.equal((await call('PUT', `/api/projects/${pid}/team`, { token: state.student1.token, body: { teamName: 'Locked' } })).status, 409);
+  assert.equal((await call('DELETE', `/api/projects/${pid}/members/${state.student2.id}`, { token: state.student1.token })).status, 409);
+  assert.equal((await call('POST', `/api/projects/${pid}/leave`, { token: state.student2.token })).status, 409);
 });

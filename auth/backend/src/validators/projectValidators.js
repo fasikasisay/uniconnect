@@ -74,6 +74,19 @@ const reviewProjectRules = [
     .isLength({ max: 1000 }).withMessage('Rejection reason must be at most 1000 characters'),
 ];
 
+const renameTeamRules = [
+  ...projectIdParam,
+  body('teamName')
+    .isString().withMessage('Team name is required')
+    .trim()
+    .isLength({ min: 1, max: 100 }).withMessage('Team name must be 1-100 characters'),
+];
+
+const memberIdParam = [
+  ...projectIdParam,
+  param('userId').isInt({ min: 1 }).withMessage('Invalid user id').toInt(),
+];
+
 module.exports = {
   projectIdParam,
   createProjectRules,
@@ -82,4 +95,6 @@ module.exports = {
   updateProjectRules,
   setSupervisorRules,
   reviewProjectRules,
+  renameTeamRules,
+  memberIdParam,
 };
