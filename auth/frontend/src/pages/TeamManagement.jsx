@@ -10,13 +10,22 @@ const STATUS_STYLE = {
   rejected: { background: '#fdecea', color: '#c62828' },
 };
 
+const INV_STYLE = {
+  pending: { background: '#fff4e5', color: '#9a5b00' },
+  accepted: { background: '#e8f5ec', color: '#1b7f3b' },
+  rejected: { background: '#fdecea', color: '#c62828' },
+  cancelled: { background: '#eef0f4', color: '#667085' },
+};
+
 export default function TeamManagement() {
   const { id } = useParams();
   const { user } = useAuth();
   const navigate = useNavigate();
 
   const [data, setData] = useState(null);
+  const [invitations, setInvitations] = useState([]);
   const [teamName, setTeamName] = useState('');
+  const [inviteEmail, setInviteEmail] = useState('');
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState({ type: '', text: '' });
   const [fieldErrors, setFieldErrors] = useState({});
@@ -26,15 +35,28 @@ export default function TeamManagement() {
     setLoading(true);
     try {
       const res = await api.get(`/projects/${id}/team`);
-      setData(res.data.data);
-      setTeamName(res.data.data.team?.teamName || '');
+      const payload = res.data.data;
+      setData(payload);
+      setTeamName(payload.team?.teamName || '');
+
+      // Only the creator and admin can view project invitations.
+      if (payload.project.createdBy === user.id || user.role === 'admin') {
+        try {
+          const invRes = await api.get(`/projects/${id}/invitations`);
+          setInvitations(invRes.data.data.invitations);
+        } catch {
+          setInvitations([]);
+        }
+      } else {
+        setInvitations([]);
+      }
     } catch (err) {
       setMsg({ type: 'error', text: parseError(err).message });
       setData(null);
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, user.id, user.role]);
 
   useEffect(() => {
     load();
@@ -72,6 +94,26 @@ export default function TeamManagement() {
     const label = `${member.firstName} ${member.lastName}`;
     if (!window.confirm(`Remove ${label} from the team?`)) return;
     runAction(() => api.delete(`/projects/${id}/members/${member.userId}`), 'Member removed');
+  };
+
+  const sendInvite = (e) => {
+    e.preventDefault();
+    const email = inviteEmail.trim();
+    if (!email) {
+      return setFieldErrors({ email: 'Student email is required' });
+    }
+    runAction(async () => {
+      await api.post(`/projects/${id}/invitations`, { email });
+      setInviteEmail('');
+    }, 'Invitation sent');
+  };
+
+  const cancelInvite = (inv) => {
+    if (!window.confirm(`Cancel invitation for ${inv.user.email}?`)) return;
+    runAction(
+      () => api.patch(`/projects/${id}/invitations/${inv.id}/cancel`),
+      'Invitation cancelled'
+    );
   };
 
   const leaveTeam = async () => {
@@ -204,6 +246,75 @@ export default function TeamManagement() {
             Leave team
           </button>
         </div>
+      )}
+
+      {(isCreator || user.role === 'admin') && (
+        <section style={{ marginTop: '2rem', paddingTop: '1rem', borderTop: '1px solid var(--border)' }}>
+          <h2>Invitations</h2>
+
+          {isCreator && !isLocked && (
+            memberCount >= maxTeamSize ? (
+              <p className="muted">
+                Team is full ({memberCount} / {maxTeamSize}). You cannot send new invitations right now.
+              </p>
+            ) : (
+              <form onSubmit={sendInvite} noValidate style={{ marginBottom: '1rem' }}>
+                <Field
+                  label="Invite a student by exact email"
+                  name="email"
+                  type="email"
+                  placeholder="student@example.com"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  error={fieldErrors.email}
+                />
+                <button className="primary" disabled={busy} style={{ width: 'auto', padding: '0.55rem 1.2rem' }}>
+                  Send invite
+                </button>
+              </form>
+            )
+          )}
+
+          {invitations.length === 0 ? (
+            <p className="muted">No invitations yet.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>Email</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {invitations.map((inv) => (
+                  <tr key={inv.id}>
+                    <td>{inv.user.firstName} {inv.user.lastName}</td>
+                    <td>{inv.user.email}</td>
+                    <td>
+                      <span className="badge" style={INV_STYLE[inv.status]}>
+                        {inv.status}
+                      </span>
+                    </td>
+                    <td className="actions">
+                      {isCreator && inv.status === 'pending' && (
+                        <button
+                          type="button"
+                          className="link danger"
+                          disabled={busy}
+                          onClick={() => cancelInvite(inv)}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
       )}
     </main>
   );

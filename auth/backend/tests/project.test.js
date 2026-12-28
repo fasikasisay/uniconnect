@@ -34,7 +34,7 @@ const createUser = async (name, role) => {
     [name, email(name), hash, role]
   );
   const login = await call('POST', '/api/auth/login', { body: { email: email(name), password: PW } });
-  return { id: r.insertId, token: login.body.data.token };
+  return { id: r.insertId, email: email(name), token: login.body.data.token };
 };
 
 test.before(async () => {
@@ -456,4 +456,151 @@ test('team rename, remove member, and leave team are locked after approval', asy
   assert.equal((await call('PUT', `/api/projects/${pid}/team`, { token: state.student1.token, body: { teamName: 'Locked' } })).status, 409);
   assert.equal((await call('DELETE', `/api/projects/${pid}/members/${state.student2.id}`, { token: state.student1.token })).status, 409);
   assert.equal((await call('POST', `/api/projects/${pid}/leave`, { token: state.student2.token })).status, 409);
+});
+
+// ---------- Step 4: invitations (invite by email, list, cancel, accept/reject, limit of 6) ----------
+
+test('invitations: invite by exact email, students only, no duplicate pending, reject then re-invite, cancel', async () => {
+  // Create a fresh student project for Step 4 tests
+  const cp = await call('POST', '/api/projects', {
+    token: state.student1.token,
+    body: { title: `${tag} Invite Project`, teamName: 'InviteTeam', supervisorId: state.lecturer1.id },
+  });
+  assert.equal(cp.status, 201);
+  const pid = cp.body.data.project.id;
+  state.inviteProjectId = pid;
+
+  // Non-creator and admin cannot invite
+  assert.equal((await call('POST', `/api/projects/${pid}/invitations`, { token: state.student2.token, body: { email: state.student3.email } })).status, 403);
+  assert.equal((await call('POST', `/api/projects/${pid}/invitations`, { token: state.admin.token, body: { email: state.student3.email } })).status, 403);
+
+  // Invalid email -> 422; unknown email -> 404; lecturer -> 400; already member (creator) -> 409
+  assert.equal((await call('POST', `/api/projects/${pid}/invitations`, { token: state.student1.token, body: { email: 'not-an-email' } })).status, 422);
+  assert.equal((await call('POST', `/api/projects/${pid}/invitations`, { token: state.student1.token, body: { email: `${tag}.ghost@example.com` } })).status, 404);
+  assert.equal((await call('POST', `/api/projects/${pid}/invitations`, { token: state.student1.token, body: { email: state.lecturer1.email } })).status, 400);
+  assert.equal((await call('POST', `/api/projects/${pid}/invitations`, { token: state.student1.token, body: { email: state.student1.email } })).status, 409);
+
+  // Invite student2 (case-insensitive exact email)
+  const inv1 = await call('POST', `/api/projects/${pid}/invitations`, {
+    token: state.student1.token,
+    body: { email: state.student2.email.toUpperCase() },
+  });
+  assert.equal(inv1.status, 201);
+  assert.equal(inv1.body.data.invitation.status, 'pending');
+  const inv1Id = inv1.body.data.invitation.id;
+
+  // Duplicate pending invite -> 409
+  assert.equal(
+    (await call('POST', `/api/projects/${pid}/invitations`, { token: state.student1.token, body: { email: state.student2.email } })).status,
+    409
+  );
+
+  // Project invitations list: creator and admin allowed; others forbidden
+  assert.equal((await call('GET', `/api/projects/${pid}/invitations`, { token: state.student1.token })).body.data.invitations.length, 1);
+  assert.equal((await call('GET', `/api/projects/${pid}/invitations`, { token: state.admin.token })).status, 200);
+  assert.equal((await call('GET', `/api/projects/${pid}/invitations`, { token: state.student2.token })).status, 403);
+
+  // My invitations: student2 sees it; student3 does not
+  const myInv = await call('GET', '/api/invitations?status=pending', { token: state.student2.token });
+  assert.equal(myInv.status, 200);
+  assert.ok(myInv.body.data.invitations.some((i) => i.id === inv1Id));
+  assert.equal((await call('GET', '/api/invitations?status=pending', { token: state.student3.token })).body.data.invitations.length, 0);
+
+  // Wrong user cannot respond to student2's invite
+  assert.equal((await call('POST', `/api/invitations/${inv1Id}/respond`, { token: state.student3.token, body: { action: 'accept' } })).status, 403);
+
+  // student2 rejects
+  const rej = await call('POST', `/api/invitations/${inv1Id}/respond`, { token: state.student2.token, body: { action: 'reject' } });
+  assert.equal(rej.status, 200);
+  assert.equal(rej.body.data.invitation.status, 'rejected');
+
+  // Cannot respond twice
+  assert.equal((await call('POST', `/api/invitations/${inv1Id}/respond`, { token: state.student2.token, body: { action: 'accept' } })).status, 409);
+
+  // Creator invites student2 again after rejection -> 201
+  const inv2 = await call('POST', `/api/projects/${pid}/invitations`, { token: state.student1.token, body: { email: state.student2.email } });
+  assert.equal(inv2.status, 201);
+  const inv2Id = inv2.body.data.invitation.id;
+
+  // Non-creator cannot cancel
+  assert.equal((await call('PATCH', `/api/projects/${pid}/invitations/${inv2Id}/cancel`, { token: state.student2.token })).status, 403);
+
+  // Creator cancels pending invite -> cancelled; cannot respond afterwards
+  const canc = await call('PATCH', `/api/projects/${pid}/invitations/${inv2Id}/cancel`, { token: state.student1.token });
+  assert.equal(canc.status, 200);
+  assert.equal(canc.body.data.invitation.status, 'cancelled');
+  assert.equal((await call('PATCH', `/api/projects/${pid}/invitations/${inv2Id}/cancel`, { token: state.student1.token })).status, 409);
+  assert.equal((await call('POST', `/api/invitations/${inv2Id}/respond`, { token: state.student2.token, body: { action: 'accept' } })).status, 409);
+});
+
+test('team limit of 6: student creator counts as 1; 6th joins, 7th blocked; lecturer does not count', async () => {
+  const pid = state.inviteProjectId;
+  // Create extra students (we already have student2 and student3; need 4 more = 6 invited)
+  const extra = [];
+  for (let i = 4; i <= 7; i++) {
+    extra.push(await createUser(`student${i}`, 'student'));
+  }
+  const poolStudents = [state.student2, state.student3, ...extra]; // 6 students
+
+  // Invite first 5 and let them accept -> total = 1 (creator) + 5 = 6
+  for (let i = 0; i < 5; i++) {
+    const inv = await call('POST', `/api/projects/${pid}/invitations`, {
+      token: state.student1.token,
+      body: { email: poolStudents[i].email },
+    });
+    assert.equal(inv.status, 201);
+    const acc = await call('POST', `/api/invitations/${inv.body.data.invitation.id}/respond`, {
+      token: poolStudents[i].token,
+      body: { action: 'accept' },
+    });
+    assert.equal(acc.status, 200);
+    assert.equal(acc.body.data.memberCount, i + 2);
+  }
+
+  // Team is now full (6/6): inviting the 6th extra student (7th member) is blocked
+  assert.equal(
+    (await call('POST', `/api/projects/${pid}/invitations`, { token: state.student1.token, body: { email: poolStudents[5].email } })).status,
+    409
+  );
+
+  // Also check race case: pending invite already existed before team became full -> accept returns 409
+  await pool.query("INSERT INTO invitations (project_id, user_id, invited_by, status) VALUES (?, ?, ?, 'pending')", [pid, poolStudents[5].id, state.student1.id]);
+  const [[lateInv]] = await pool.query(
+    "SELECT id FROM invitations WHERE project_id = ? AND user_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1",
+    [pid, poolStudents[5].id]
+  );
+  assert.equal(
+    (await call('POST', `/api/invitations/${lateInv.id}/respond`, { token: poolStudents[5].token, body: { action: 'accept' } })).status,
+    409
+  );
+
+  // Approving cancels that remaining pending invite AND blocks new invites
+  const appr = await call('POST', `/api/projects/${pid}/review`, { token: state.lecturer1.token, body: { action: 'approve' } });
+  assert.equal(appr.status, 200);
+  assert.equal(appr.body.data.cancelledInvitations, 1);
+  assert.equal(
+    (await call('POST', `/api/projects/${pid}/invitations`, { token: state.student1.token, body: { email: poolStudents[5].email } })).status,
+    409
+  );
+
+  // Lecturer-created project: lecturer does NOT count in limit of 6, so all 6 students can join
+  const lpid = state.lecturerProjectId;
+  for (let i = 0; i < 6; i++) {
+    const inv = await call('POST', `/api/projects/${lpid}/invitations`, {
+      token: state.lecturer1.token,
+      body: { email: poolStudents[i].email },
+    });
+    assert.equal(inv.status, 201);
+    const acc = await call('POST', `/api/invitations/${inv.body.data.invitation.id}/respond`, {
+      token: poolStudents[i].token,
+      body: { action: 'accept' },
+    });
+    assert.equal(acc.status, 200);
+    assert.equal(acc.body.data.memberCount, i + 1);
+  }
+  // 7th student on lecturer project is blocked
+  assert.equal(
+    (await call('POST', `/api/projects/${lpid}/invitations`, { token: state.lecturer1.token, body: { email: state.student1.email } })).status,
+    409
+  );
 });

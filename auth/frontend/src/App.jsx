@@ -10,6 +10,7 @@ import Projects from './pages/Projects';
 import CreateProject from './pages/CreateProject';
 import ProjectDetails from './pages/ProjectDetails';
 import TeamManagement from './pages/TeamManagement';
+import MyInvitations from './pages/MyInvitations';
 import Home, { NotFound, Unauthorized } from './pages/Home';
 
 export default function App() {
@@ -30,6 +31,7 @@ export default function App() {
           <Route path="/projects" element={<Projects />} />
           <Route path="/projects/:id" element={<ProjectDetails />} />
           <Route path="/projects/:id/team" element={<TeamManagement />} />
+          <Route path="/invitations" element={<MyInvitations />} />
         </Route>
 
         <Route element={<ProtectedRoute roles={['student', 'lecturer']} />}>

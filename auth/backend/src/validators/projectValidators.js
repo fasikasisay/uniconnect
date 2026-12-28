@@ -87,6 +87,39 @@ const memberIdParam = [
   param('userId').isInt({ min: 1 }).withMessage('Invalid user id').toInt(),
 ];
 
+const createInvitationRules = [
+  ...projectIdParam,
+  body('email')
+    .isString().withMessage('Email is required')
+    .trim()
+    .isEmail().withMessage('Valid email is required')
+    .isLength({ max: 255 }),
+];
+
+const invitationStatusQuery = [
+  query('status')
+    .optional()
+    .isIn(['pending', 'accepted', 'rejected', 'cancelled'])
+    .withMessage('Invalid invitation status'),
+];
+
+const listProjectInvitationsRules = [
+  ...projectIdParam,
+  ...invitationStatusQuery,
+];
+
+const cancelInvitationRules = [
+  ...projectIdParam,
+  param('invitationId').isInt({ min: 1 }).withMessage('Invalid invitation id').toInt(),
+];
+
+const respondInvitationRules = [
+  param('invitationId').isInt({ min: 1 }).withMessage('Invalid invitation id').toInt(),
+  body('action')
+    .isIn(['accept', 'reject'])
+    .withMessage('Action must be accept or reject'),
+];
+
 module.exports = {
   projectIdParam,
   createProjectRules,
@@ -97,4 +130,9 @@ module.exports = {
   reviewProjectRules,
   renameTeamRules,
   memberIdParam,
+  createInvitationRules,
+  invitationStatusQuery,
+  listProjectInvitationsRules,
+  cancelInvitationRules,
+  respondInvitationRules,
 };

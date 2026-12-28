@@ -65,6 +65,56 @@ const serializeTeam = (row) => ({
   updatedAt: row.updated_at,
 });
 
+const INVITATION_SELECT = `
+  SELECT
+    i.id, i.project_id, i.user_id, i.invited_by, i.status, i.created_at, i.updated_at,
+    p.title AS project_title, p.status AS project_status,
+    t.team_name,
+    u.first_name AS user_first_name, u.last_name AS user_last_name,
+    u.email AS user_email, u.department AS user_department,
+    ib.first_name AS by_first_name, ib.last_name AS by_last_name,
+    ib.email AS by_email
+  FROM invitations i
+  JOIN projects p ON p.id = i.project_id
+  LEFT JOIN teams t ON t.project_id = p.id
+  JOIN users u ON u.id = i.user_id
+  JOIN users ib ON ib.id = i.invited_by
+`;
+
+const serializeInvitation = (row) => ({
+  id: row.id,
+  projectId: row.project_id,
+  projectTitle: row.project_title,
+  projectStatus: row.project_status,
+  teamName: row.team_name,
+  userId: row.user_id,
+  user: {
+    id: row.user_id,
+    firstName: row.user_first_name,
+    lastName: row.user_last_name,
+    email: row.user_email,
+    department: row.user_department,
+  },
+  invitedBy: row.invited_by,
+  inviter: {
+    id: row.invited_by,
+    firstName: row.by_first_name,
+    lastName: row.by_last_name,
+    email: row.by_email,
+  },
+  status: row.status,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+const findInvitationById = async (id, db = pool) => {
+  const [rows] = await db.query(
+    `${INVITATION_SELECT} WHERE i.id = ? AND p.is_deleted = 0`,
+    [id]
+  );
+  return rows[0] ? serializeInvitation(rows[0]) : null;
+};
+
 const findProjectById = async (id, db = pool) => {
   const [rows] = await db.query(
     `${PROJECT_SELECT} WHERE p.id = ? AND p.is_deleted = 0`,
@@ -119,9 +169,12 @@ const assertActiveLecturer = async (supervisorId, db = pool) => {
 
 module.exports = {
   PROJECT_SELECT,
+  INVITATION_SELECT,
   serializeProject,
   serializeTeam,
+  serializeInvitation,
   findProjectById,
+  findInvitationById,
   requireProject,
   listProjectMembers,
   assertActiveLecturer,

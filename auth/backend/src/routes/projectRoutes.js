@@ -28,4 +28,9 @@ router.put('/:id/team', v.renameTeamRules, validate, teamCtrl.renameTeam);
 router.delete('/:id/members/:userId', v.memberIdParam, validate, teamCtrl.removeMember);
 router.post('/:id/leave', v.projectIdParam, validate, teamCtrl.leaveTeam);
 
+// Step 4: project invitations
+router.post('/:id/invitations', v.createInvitationRules, validate, teamCtrl.createInvitation);
+router.get('/:id/invitations', v.listProjectInvitationsRules, validate, teamCtrl.listProjectInvitations);
+router.patch('/:id/invitations/:invitationId/cancel', v.cancelInvitationRules, validate, teamCtrl.cancelInvitation);
+
 module.exports = router;
