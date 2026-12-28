@@ -29,4 +29,5 @@ module.exports = {
     .map((s) => s.trim())
     .filter(Boolean),
   adminRegistrationCode: process.env.ADMIN_REGISTRATION_CODE || '',
+  maxTeamSize: parseInt(process.env.MAX_TEAM_SIZE, 10) || 6,
 };
