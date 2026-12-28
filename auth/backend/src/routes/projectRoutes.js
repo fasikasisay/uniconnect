@@ -6,8 +6,19 @@ const v = require('../validators/projectValidators');
 
 router.use(authenticate);
 
+// Fixed routes must be declared BEFORE '/:id'.
+router.get('/supervisors', v.supervisorListRules, validate, ctrl.listSupervisors);
+
 // Step 1: create and list projects
 router.post('/', authorize('student', 'lecturer'), v.createProjectRules, validate, ctrl.createProject);
 router.get('/', v.listProjectsRules, validate, ctrl.listProjects);
+
+// Step 2: view, edit, supervisor, resubmit, review, soft delete
+router.get('/:id', v.projectIdParam, validate, ctrl.getProject);
+router.put('/:id', v.updateProjectRules, validate, ctrl.updateProject);
+router.patch('/:id/supervisor', v.setSupervisorRules, validate, ctrl.setSupervisor);
+router.post('/:id/resubmit', v.projectIdParam, validate, ctrl.resubmitProject);
+router.post('/:id/review', v.reviewProjectRules, validate, ctrl.reviewProject);
+router.delete('/:id', v.projectIdParam, validate, ctrl.deleteProject);
 
 module.exports = router;

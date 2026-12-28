@@ -43,6 +43,7 @@ test.before(async () => {
   state.student1 = await createUser('student1', 'student');
   state.student2 = await createUser('student2', 'student');
   state.lecturer1 = await createUser('lecturer1', 'lecturer');
+  state.lecturer2 = await createUser('lecturer2', 'lecturer');
   state.admin = await createUser('admin', 'admin');
 });
 
@@ -184,4 +185,199 @@ test('list projects respects roles, search, and hides deleted projects', async (
 
   const badStatus = await call('GET', '/api/projects?status=invalid', { token: state.admin.token });
   assert.equal(badStatus.status, 422);
+});
+
+// ---------- Step 2: supervisors, view, edit, supervisor change, resubmit, review, soft delete ----------
+
+test('list supervisors returns only active lecturers', async () => {
+  const r = await call('GET', `/api/projects/supervisors?search=${tag}`, { token: state.student1.token });
+  assert.equal(r.status, 200);
+  const ids = r.body.data.supervisors.map((s) => s.id).sort((a, b) => a - b);
+  assert.deepEqual(ids, [state.lecturer1.id, state.lecturer2.id].sort((a, b) => a - b));
+  assert.equal(r.body.data.supervisors[0].passwordHash, undefined);
+});
+
+test('view project: creator, supervisor, and admin allowed; outsider forbidden; missing 404', async () => {
+  const byCreator = await call('GET', `/api/projects/${state.supervisedProjectId}`, { token: state.student1.token });
+  assert.equal(byCreator.status, 200);
+  assert.equal(byCreator.body.data.members.length, 1);
+  assert.equal(byCreator.body.data.maxTeamSize, 6);
+
+  const bySup = await call('GET', `/api/projects/${state.supervisedProjectId}`, { token: state.lecturer1.token });
+  assert.equal(bySup.status, 200);
+
+  const byAdmin = await call('GET', `/api/projects/${state.supervisedProjectId}`, { token: state.admin.token });
+  assert.equal(byAdmin.status, 200);
+
+  const byOutsider = await call('GET', `/api/projects/${state.supervisedProjectId}`, { token: state.student2.token });
+  assert.equal(byOutsider.status, 403);
+
+  const byOtherLec = await call('GET', `/api/projects/${state.supervisedProjectId}`, { token: state.lecturer2.token });
+  assert.equal(byOtherLec.status, 403);
+
+  assert.equal((await call('GET', '/api/projects/999999', { token: state.admin.token })).status, 404);
+  assert.equal((await call('GET', '/api/projects/abc', { token: state.admin.token })).status, 422);
+});
+
+test('edit & change supervisor: creator only; lecturer creator can switch supervisor while pending', async () => {
+  // Non-creator and admin cannot edit or change supervisor
+  assert.equal(
+    (await call('PUT', `/api/projects/${state.studentProjectId}`, { token: state.student2.token, body: { title: 'Hack' } })).status,
+    403
+  );
+  assert.equal(
+    (await call('PUT', `/api/projects/${state.studentProjectId}`, { token: state.admin.token, body: { title: 'Admin Edit' } })).status,
+    403
+  );
+  assert.equal(
+    (await call('PATCH', `/api/projects/${state.studentProjectId}/supervisor`, { token: state.admin.token, body: { supervisorId: state.lecturer1.id } })).status,
+    403
+  );
+
+  // Empty PUT -> 400
+  assert.equal(
+    (await call('PUT', `/api/projects/${state.studentProjectId}`, { token: state.student1.token, body: {} })).status,
+    400
+  );
+
+  // Creator edits title and description
+  const edited = await call('PUT', `/api/projects/${state.studentProjectId}`, {
+    token: state.student1.token,
+    body: { title: `${tag} Student Project Edited`, description: 'Updated' },
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.data.project.title, `${tag} Student Project Edited`);
+
+  // Creator sets supervisor, rejects non-lecturer, can clear to null
+  const badSup = await call('PATCH', `/api/projects/${state.studentProjectId}/supervisor`, {
+    token: state.student1.token,
+    body: { supervisorId: state.student2.id },
+  });
+  assert.equal(badSup.status, 400);
+
+  const setSup = await call('PATCH', `/api/projects/${state.studentProjectId}/supervisor`, {
+    token: state.student1.token,
+    body: { supervisorId: state.lecturer1.id },
+  });
+  assert.equal(setSup.status, 200);
+  assert.equal(setSup.body.data.project.supervisorId, state.lecturer1.id);
+
+  const clearSup = await call('PATCH', `/api/projects/${state.studentProjectId}/supervisor`, {
+    token: state.student1.token,
+    body: { supervisorId: null },
+  });
+  assert.equal(clearSup.status, 200);
+  assert.equal(clearSup.body.data.project.supervisorId, null);
+
+  // Lecturer creator can switch supervisor to lecturer2 while pending
+  const switchSup = await call('PATCH', `/api/projects/${state.lecturerProjectId}/supervisor`, {
+    token: state.lecturer1.token,
+    body: { supervisorId: state.lecturer2.id },
+  });
+  assert.equal(switchSup.status, 200);
+  assert.equal(switchSup.body.data.project.supervisorId, state.lecturer2.id);
+});
+
+test('review, reject, keep reason on edit, resubmit clears reason, approve cancels pending invites & locks edit', async () => {
+  const pid = state.supervisedProjectId;
+
+  // Resubmit on pending -> 409
+  assert.equal((await call('POST', `/api/projects/${pid}/resubmit`, { token: state.student1.token })).status, 409);
+
+  // Only chosen supervisor (lecturer1) can review
+  assert.equal(
+    (await call('POST', `/api/projects/${pid}/review`, { token: state.lecturer2.token, body: { action: 'approve' } })).status,
+    403
+  );
+  assert.equal(
+    (await call('POST', `/api/projects/${pid}/review`, { token: state.student1.token, body: { action: 'approve' } })).status,
+    403
+  );
+  assert.equal(
+    (await call('POST', `/api/projects/${pid}/review`, { token: state.admin.token, body: { action: 'approve' } })).status,
+    403
+  );
+
+  // Chosen supervisor rejects with reason
+  const rej = await call('POST', `/api/projects/${pid}/review`, {
+    token: state.lecturer1.token,
+    body: { action: 'reject', rejectionReason: 'Need clearer scope' },
+  });
+  assert.equal(rej.status, 200);
+  assert.equal(rej.body.data.project.status, 'rejected');
+  assert.equal(rej.body.data.project.rejectionReason, 'Need clearer scope');
+
+  // Cannot review again while rejected
+  assert.equal(
+    (await call('POST', `/api/projects/${pid}/review`, { token: state.lecturer1.token, body: { action: 'approve' } })).status,
+    409
+  );
+
+  // Editing rejected project keeps the old rejection reason until resubmit
+  const editRej = await call('PUT', `/api/projects/${pid}`, {
+    token: state.student1.token,
+    body: { description: 'Scope is now clearer' },
+  });
+  assert.equal(editRej.status, 200);
+  assert.equal(editRej.body.data.project.status, 'rejected');
+  assert.equal(editRej.body.data.project.rejectionReason, 'Need clearer scope');
+
+  // Only creator can resubmit
+  assert.equal((await call('POST', `/api/projects/${pid}/resubmit`, { token: state.student2.token })).status, 403);
+
+  // Resubmit returns status to pending and clears rejectionReason
+  const resub = await call('POST', `/api/projects/${pid}/resubmit`, { token: state.student1.token });
+  assert.equal(resub.status, 200);
+  assert.equal(resub.body.data.project.status, 'pending');
+  assert.equal(resub.body.data.project.rejectionReason, null);
+
+  // Insert one pending invitation to verify approval cancels it
+  const [inv] = await pool.query(
+    "INSERT INTO invitations (project_id, user_id, invited_by, status) VALUES (?, ?, ?, 'pending')",
+    [pid, state.student2.id, state.student1.id]
+  );
+
+  // Chosen supervisor approves -> cancels pending invitation
+  const appr = await call('POST', `/api/projects/${pid}/review`, {
+    token: state.lecturer1.token,
+    body: { action: 'approve' },
+  });
+  assert.equal(appr.status, 200);
+  assert.equal(appr.body.data.project.status, 'approved');
+  assert.equal(appr.body.data.cancelledInvitations, 1);
+
+  const [[invRow]] = await pool.query('SELECT status FROM invitations WHERE id = ?', [inv.insertId]);
+  assert.equal(invRow.status, 'cancelled');
+
+  // Approved project is locked for editing and supervisor change
+  assert.equal(
+    (await call('PUT', `/api/projects/${pid}`, { token: state.student1.token, body: { title: 'Locked Edit' } })).status,
+    409
+  );
+  assert.equal(
+    (await call('PATCH', `/api/projects/${pid}/supervisor`, { token: state.student1.token, body: { supervisorId: state.lecturer2.id } })).status,
+    409
+  );
+});
+
+test('soft delete: creator only, allowed even when approved, hides row instead of erasing', async () => {
+  const pid = state.supervisedProjectId;
+
+  // Non-creator and admin cannot delete
+  assert.equal((await call('DELETE', `/api/projects/${pid}`, { token: state.student2.token })).status, 403);
+  assert.equal((await call('DELETE', `/api/projects/${pid}`, { token: state.lecturer1.token })).status, 403);
+  assert.equal((await call('DELETE', `/api/projects/${pid}`, { token: state.admin.token })).status, 403);
+
+  // Creator can soft-delete even an approved project
+  const del = await call('DELETE', `/api/projects/${pid}`, { token: state.student1.token });
+  assert.equal(del.status, 200);
+
+  // Row still exists in DB with is_deleted = 1 and deleted_at set
+  const [[row]] = await pool.query('SELECT is_deleted, deleted_at FROM projects WHERE id = ?', [pid]);
+  assert.equal(row.is_deleted, 1);
+  assert.ok(row.deleted_at);
+
+  // Hidden from GET by id and list
+  assert.equal((await call('GET', `/api/projects/${pid}`, { token: state.student1.token })).status, 404);
+  assert.equal((await call('DELETE', `/api/projects/${pid}`, { token: state.student1.token })).status, 404);
 });

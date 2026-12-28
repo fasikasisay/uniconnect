@@ -73,6 +73,30 @@ const findProjectById = async (id, db = pool) => {
   return rows[0] ? serializeProject(rows[0]) : null;
 };
 
+const listProjectMembers = async (projectId, db = pool) => {
+  const [rows] = await db.query(
+    `SELECT pm.id, pm.project_id, pm.user_id, pm.joined_at,
+            u.first_name, u.last_name, u.email, u.role, u.university_id, u.department
+       FROM project_members pm
+       JOIN users u ON u.id = pm.user_id
+      WHERE pm.project_id = ?
+      ORDER BY pm.joined_at ASC, pm.id ASC`,
+    [projectId]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    projectId: r.project_id,
+    userId: r.user_id,
+    firstName: r.first_name,
+    lastName: r.last_name,
+    email: r.email,
+    role: r.role,
+    universityId: r.university_id,
+    department: r.department,
+    joinedAt: r.joined_at,
+  }));
+};
+
 const assertActiveLecturer = async (supervisorId, db = pool) => {
   const [rows] = await db.query(
     'SELECT id, role, is_active FROM users WHERE id = ?',
@@ -92,5 +116,6 @@ module.exports = {
   serializeProject,
   serializeTeam,
   findProjectById,
+  listProjectMembers,
   assertActiveLecturer,
 };
